@@ -906,17 +906,23 @@ QDialogButtonBox QPushButton {
    10. СТРОКА СОСТОЯНИЯ
    -------------------------------------------------------------------------- */
 
+/* Holat qatori — chap rels va oyna sarlavhasi bilan bir xil "ink": uchala
+   qora qism birga ish maydonini (krem) aniq ramkaga oladi. */
 QWidget#statusBar {
-    background: #ffffff;
-    border-top: 1px solid #ece7df;
+    background: #1c1917;
+    border-top: 1px solid #292524;
+    min-height: 36px;
 }
 
-QLabel#statusBarHint {
-    color: #78716c;
-    font-size: 12px;
+QWidget#statusBarItem {
     background: transparent;
 }
 
+QLabel#statusBarHint {
+    color: #a8a29e;
+    font-size: 12px;
+    background: transparent;
+}
 
 /* --------------------------------------------------------------------------
    9. SOTUV REDESIGN: chap rels, qidiruv, kategoriyalar, korzina, to'lov
@@ -1128,6 +1134,34 @@ QPushButton#qtyValue {
 QPushButton#qtyValue:hover {
     background: #ece7df;
     border-radius: 12px;
+}
+
+QPushButton#cartRowRemove {
+    background: transparent;
+    border: none;
+    border-radius: 12px;
+    min-width: 32px;
+    max-width: 32px;
+    min-height: 32px;
+    max-height: 32px;
+}
+
+QPushButton#cartRowRemove:hover {
+    background: #fee2e2;
+}
+
+/* Og'irlikli mahsulot: "+/-" yo'q, miqdor shu tugma orqali o'zgaradi —
+   shuning uchun u tahrirlanadigan maydonga o'xshab ko'rinishi kerak. */
+QPushButton#qtyValue[editable="true"] {
+    background: #ffffff;
+    border: 1px solid #ddd6cb;
+    border-radius: 12px;
+    padding: 0 12px;
+}
+
+QPushButton#qtyValue[editable="true"]:hover {
+    background: #ece7df;
+    border-color: #a8a29e;
 }
 
 /* Jami — qora blok, yorqin izumrud summa (palitraga qo'shimcha ochiq

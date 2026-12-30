@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.models.user import ROLE_ADMIN, ROLE_CASHIER, ROLE_LABELS
+from app.i18n import tr
 from app.utils.pin import PIN_MAX_LENGTH, validate_pin
 
 
@@ -18,7 +19,7 @@ class UserDialog(QDialog):
     def __init__(self, user=None, parent=None):
         super().__init__(parent)
 
-        self.setWindowTitle("Foydalanuvchi")
+        self.setWindowTitle(tr("Foydalanuvchi"))
         self.setMinimumWidth(320)
 
         layout = QFormLayout(self)
@@ -54,17 +55,17 @@ class UserDialog(QDialog):
                 )
             )
 
-        layout.addRow("F.I.Sh.:", self.full_name_edit)
-        layout.addRow("Rol:", self.role_combo)
-        layout.addRow("PIN:", self.pin_edit)
-        layout.addRow("PIN (takror):", self.pin_repeat_edit)
+        layout.addRow(tr("F.I.Sh.:"), self.full_name_edit)
+        layout.addRow(tr("Rol:"), self.role_combo)
+        layout.addRow(tr("PIN:"), self.pin_edit)
+        layout.addRow(tr("PIN (takror):"), self.pin_repeat_edit)
 
         if self._is_new:
-            pin_hint = "4–8 raqam. Xodim har kirishda shu PIN'ni teradi."
+            pin_hint = tr("4–8 raqam. Xodim har kirishda shu PIN'ni teradi.")
         elif user.pin_hash:
-            pin_hint = "PIN o'rnatilgan. O'zgartirish uchun yangisini kiriting."
+            pin_hint = tr("PIN o'rnatilgan. O'zgartirish uchun yangisini kiriting.")
         else:
-            pin_hint = "PIN o'rnatilmagan — xodim kira olmaydi. PIN kiriting."
+            pin_hint = tr("PIN o'rnatilmagan — xodim kira olmaydi. PIN kiriting.")
 
         hint_label = QLabel(pin_hint)
         hint_label.setWordWrap(True)
@@ -86,11 +87,13 @@ class UserDialog(QDialog):
             try:
                 validate_pin(pin)
             except ValueError as error:
-                QMessageBox.warning(self, "Diqqat", str(error))
+                QMessageBox.warning(self, tr("Diqqat"), str(error))
                 return
 
             if pin != self.pin_repeat_edit.text().strip():
-                QMessageBox.warning(self, "Diqqat", "Ikki PIN bir xil emas.")
+                QMessageBox.warning(
+                    self, tr("Diqqat"), tr("Ikki PIN bir xil emas.")
+                )
                 return
 
         self.accept()

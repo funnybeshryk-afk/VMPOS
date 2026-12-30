@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.i18n import tr
 from app.models.user import ROLE_LABELS
 from app.services.user_service import (
     AUTH_LOCKED,
@@ -41,17 +42,17 @@ class LoginDialog(QDialog):
     chiqishni, xodim almashtirishda esa joriy xodimda qolishni
     bildiradi (MainWindow hal qiladi)."""
 
-    def __init__(self, users, parent=None, cancel_text="Chiqish"):
+    def __init__(self, users, parent=None, cancel_text=None):
         super().__init__(parent)
 
-        self.setWindowTitle("Kirish")
+        self.setWindowTitle(tr("Kirish"))
         self.setMinimumWidth(360)
 
         self._user = None
 
         layout = QVBoxLayout(self)
 
-        title = QLabel("Hozir kim ishlayapti?")
+        title = QLabel(tr("Hozir kim ishlayapti?"))
         title.setObjectName("sectionTitle")
 
         self.users_list = QListWidget()
@@ -62,8 +63,8 @@ class LoginDialog(QDialog):
             item.setData(Qt.UserRole, user)
             self.users_list.addItem(item)
 
-        self.pin_edit = _pin_edit(f"PIN ({PIN_MIN_LENGTH}–{PIN_MAX_LENGTH} raqam)")
-        self.new_pin_repeat_edit = _pin_edit("PIN'ni takrorlang")
+        self.pin_edit = _pin_edit(tr("PIN ({0}–{1} raqam)").format(PIN_MIN_LENGTH, PIN_MAX_LENGTH))
+        self.new_pin_repeat_edit = _pin_edit(tr("PIN'ni takrorlang"))
 
         self.hint_label = QLabel("")
         self.hint_label.setWordWrap(True)
@@ -72,11 +73,11 @@ class LoginDialog(QDialog):
         self.error_label.setObjectName("statValueDanger")
         self.error_label.setWordWrap(True)
 
-        self.login_button = QPushButton("Kirish")
+        self.login_button = QPushButton(tr("Kirish"))
         self.login_button.setDefault(True)
         self.login_button.clicked.connect(self.try_login)
 
-        self.cancel_button = QPushButton(cancel_text)
+        self.cancel_button = QPushButton(cancel_text or tr("Chiqish"))
         self.cancel_button.clicked.connect(self.reject)
 
         buttons = QHBoxLayout()
@@ -116,25 +117,31 @@ class LoginDialog(QDialog):
 
         if state == AUTH_NEEDS_SETUP:
             self.hint_label.setText(
-                "Bu Administratorda hali PIN yo'q. Yangi PIN o'ylab "
-                "toping va ikki marta kiriting."
+                tr(
+                    "Bu Administratorda hali PIN yo'q. Yangi PIN o'ylab "
+                    "toping va ikki marta kiriting."
+                )
             )
-            self.pin_edit.setPlaceholderText("Yangi PIN")
+            self.pin_edit.setPlaceholderText(tr("Yangi PIN"))
             self.pin_edit.setEnabled(True)
             self.new_pin_repeat_edit.setVisible(True)
             self.login_button.setEnabled(True)
         elif state == AUTH_NO_PIN:
             self.hint_label.setText(
-                "Bu xodimda PIN o'rnatilmagan. Administrator "
-                "\"Xodimlar\" bo'limida PIN o'rnatsin."
+                tr(
+                    "Bu xodimda PIN o'rnatilmagan. Administrator "
+                    "\"Xodimlar\" bo'limida PIN o'rnatsin."
+                )
             )
             self.pin_edit.setEnabled(False)
             self.new_pin_repeat_edit.setVisible(False)
             self.login_button.setEnabled(False)
         else:
-            self.hint_label.setText("PIN kodni kiriting.")
+            self.hint_label.setText(tr("PIN kodni kiriting."))
             self.pin_edit.setPlaceholderText(
-                f"PIN ({PIN_MIN_LENGTH}–{PIN_MAX_LENGTH} raqam)"
+                tr("PIN ({0}–{1} raqam)").format(
+                    PIN_MIN_LENGTH, PIN_MAX_LENGTH
+                )
             )
             self.pin_edit.setEnabled(True)
             self.new_pin_repeat_edit.setVisible(False)
@@ -152,7 +159,7 @@ class LoginDialog(QDialog):
 
         if self._state == AUTH_NEEDS_SETUP:
             if pin != self.new_pin_repeat_edit.text():
-                self.error_label.setText("Ikki PIN bir xil emas.")
+                self.error_label.setText(tr("Ikki PIN bir xil emas."))
                 return
 
             try:
@@ -177,11 +184,13 @@ class LoginDialog(QDialog):
 
         if result == AUTH_LOCKED:
             self.error_label.setText(
-                f"Ko'p marta noto'g'ri PIN. {locked_left} soniyadan "
-                "keyin qayta urinib ko'ring."
+                tr(
+                    "Ko'p marta noto'g'ri PIN. {0} soniyadan keyin "
+                    "qayta urinib ko'ring."
+                ).format(locked_left)
             )
         else:
-            self.error_label.setText("PIN noto'g'ri.")
+            self.error_label.setText(tr("PIN noto'g'ri."))
 
     def get_selected_user(self):
         return self._user

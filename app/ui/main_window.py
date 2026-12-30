@@ -28,8 +28,10 @@ from app.ui.warehouse_page import WarehousePage
 from app.utils.icons import load_icon
 from app.utils.paths import get_bundle_base_dir
 from app.version import APP_VERSION
+from app.utils.win_chrome import style_title_bar
 from app.widgets.app_status_bar import AppStatusBar
 from app.widgets.sidebar_menu import SidebarMenu
+from app.i18n import tr
 
 # (matn kaliti -> Feather ikonka nomi). Aniq muqobili yo'q joylarda
 # eng yaqin ma'nodagi ikonka tanlangan: Ombor — "archive" (ombor
@@ -39,15 +41,15 @@ from app.widgets.sidebar_menu import SidebarMenu
 # Rels kengligi 96 px — uzun nomlar sig'maydi: rels yorlig'i qisqa,
 # to'liq nom (TEXT) tooltip sifatida ko'rsatiladi.
 _RAIL_LABELS = {
-    "sale": "Sotuv",
-    "products": "Mahsulot",
-    "warehouse": "Ombor",
-    "reports": "Hisobot",
-    "customers": "Mijoz",
-    "suppliers": "Ta'minot",
-    "finance": "Moliya",
-    "users": "Xodimlar",
-    "settings": "Sozlama",
+    "sale": tr("Sotuv"),
+    "products": tr("Mahsulot"),
+    "warehouse": tr("Ombor"),
+    "reports": tr("Hisobot"),
+    "customers": tr("Mijoz"),
+    "suppliers": tr("Ta'minot"),
+    "finance": tr("Moliya"),
+    "users": tr("Xodimlar"),
+    "settings": tr("Sozlama"),
 }
 
 _MENU_ICONS = {
@@ -67,12 +69,17 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle(f"VMPOS v{APP_VERSION}")
+        self.setWindowTitle(tr("VMPOS v{0}").format(APP_VERSION))
         self.resize(1200, 700)
 
         self._build_ui()
         self._choose_active_user()
         self.rebuild_menu()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Sarlavha rangi oyna (HWND) yaratilgandan keyin qo'yiladi.
+        style_title_bar(self)
 
     def _build_ui(self):
         central_widget = QWidget()
@@ -134,21 +141,29 @@ class MainWindow(QMainWindow):
         }
 
         self._menu_groups = [
-            ("Asosiy", ["sale", "products", "warehouse", "reports"]),
-            ("Aloqalar", ["customers", "suppliers"]),
-            ("Boshqaruv", ["finance", "users", "settings"]),
+            (tr("Asosiy"), ["sale", "products", "warehouse", "reports"]),
+            (tr("Aloqalar"), ["customers", "suppliers"]),
+            (tr("Boshqaruv"), ["finance", "users", "settings"]),
         ]
 
         for page, _roles in self._pages_by_key.values():
             self.workspace.addWidget(page)
 
-        content_layout.addWidget(sidebar)
-        content_layout.addWidget(self.workspace)
-
         self.status_bar = AppStatusBar()
 
-        main_layout.addLayout(content_layout)
-        main_layout.addWidget(self.status_bar)
+        # Rels BUTUN balandlikda (pastgacha), holat qatori esa faqat
+        # ish maydoni ostida: har modul o'z aniq chegarasiga ega — rels
+        # (qora), ish maydoni (krem), holat qatori (oq, ustida chiziq).
+        workspace_column = QVBoxLayout()
+        workspace_column.setContentsMargins(0, 0, 0, 0)
+        workspace_column.setSpacing(0)
+        workspace_column.addWidget(self.workspace, 1)
+        workspace_column.addWidget(self.status_bar)
+
+        content_layout.addWidget(sidebar)
+        content_layout.addLayout(workspace_column, 1)
+
+        main_layout.addLayout(content_layout, 1)
 
     def _build_logo_row(self):
         # Rels ichida logo — faqat belgi (V + barg), oq "badge" ichida
@@ -168,7 +183,7 @@ class MainWindow(QMainWindow):
         icon_label.setObjectName("railLogo")
         icon_label.setFixedSize(64, 64)
         icon_label.setAlignment(Qt.AlignCenter)
-        icon_label.setToolTip("Vodiy Market")
+        icon_label.setToolTip(tr("Vodiy Market"))
         icon_label.setPixmap(
             QPixmap(str(logo_path)).scaled(
                 48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation
@@ -195,6 +210,7 @@ class MainWindow(QMainWindow):
         self.switch_user_button.setObjectName("railAvatar")
         self.switch_user_button.setFixedSize(48, 48)
         self.switch_user_button.setCursor(Qt.PointingHandCursor)
+        self.switch_user_button.setFocusPolicy(Qt.NoFocus)
         self.switch_user_button.clicked.connect(
             self.switch_active_user
         )
@@ -228,7 +244,7 @@ class MainWindow(QMainWindow):
             return
 
         self.setup_mode = False
-        dialog = LoginDialog(users, self, cancel_text="Chiqish")
+        dialog = LoginDialog(users, self, cancel_text=tr("Chiqish"))
 
         if dialog.exec() and dialog.get_selected_user() is not None:
             set_current_user(dialog.get_selected_user())
@@ -245,7 +261,7 @@ class MainWindow(QMainWindow):
             set_current_user(None)
             self.setup_mode = True
         else:
-            dialog = LoginDialog(users, self, cancel_text="Bekor qilish")
+            dialog = LoginDialog(users, self, cancel_text=tr("Bekor qilish"))
 
             # Bekor qilinsa — joriy (allaqachon PIN bilan kirgan) xodim
             # o'zgarmaydi.
@@ -296,9 +312,11 @@ class MainWindow(QMainWindow):
                 load_icon("user", color="#ffffff", size=22)
             )
             self.switch_user_button.setToolTip(
-                "Sozlash rejimi: Administrator yo'q.\n"
-                "\"Xodimlar\" bo'limida PIN bilan Administrator "
-                "qo'shing, so'ng shu yerni bosing."
+                tr(
+                    "Sozlash rejimi: Administrator yo'q.\n"
+                    "\"Xodimlar\" bo'limida PIN bilan Administrator "
+                    "qo'shing, so'ng shu yerni bosing."
+                )
             )
         else:
             role_text = ROLE_LABELS.get(
@@ -310,8 +328,7 @@ class MainWindow(QMainWindow):
                 current_user.full_name[:1].upper()
             )
             self.switch_user_button.setToolTip(
-                f"{current_user.full_name} · {role_text}\n"
-                "Almashtirish uchun bosing"
+                tr("{0} · {1}\nAlmashtirish uchun bosing").format(current_user.full_name, role_text)
             )
 
         if not visible_keys:

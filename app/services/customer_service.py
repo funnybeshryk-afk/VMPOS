@@ -1,4 +1,5 @@
 from app.database.database import SessionLocal
+from app.i18n import tr
 from app.models.customer import Customer
 from app.models.debt_payment import DebtPayment
 from app.models.shift import Shift
@@ -130,7 +131,7 @@ class CustomerService:
         amount = to_money(amount)
 
         if amount <= 0:
-            raise ValueError("To'lov summasi noldan katta bo'lishi kerak.")
+            raise ValueError(tr("To'lov summasi noldan katta bo'lishi kerak."))
 
         session = SessionLocal()
 
@@ -143,23 +144,23 @@ class CustomerService:
 
             if open_shift is None:
                 raise ValueError(
-                    "Smena ochilmagan. Qarz to'lovi kassaga tushadi — "
-                    "avval Moliya bo'limida smenani oching."
+                    tr("Smena ochilmagan. Qarz to'lovi kassaga tushadi — "
+                    "avval Moliya bo'limida smenani oching.")
                 )
 
             customer = session.get(Customer, customer_id)
 
             if customer is None:
-                raise ValueError("Mijoz topilmadi.")
+                raise ValueError(tr("Mijoz topilmadi."))
 
             current_debt = to_money(customer.debt_amount)
 
             if current_debt <= 0:
-                raise ValueError("Mijozda qarz yo'q.")
+                raise ValueError(tr("Mijozda qarz yo'q."))
 
             if amount > current_debt:
                 raise ValueError(
-                    "To'lov summasi qarzdan katta bo'lishi mumkin emas."
+                    tr("To'lov summasi qarzdan katta bo'lishi mumkin emas.")
                 )
 
             customer.debt_amount = current_debt - amount

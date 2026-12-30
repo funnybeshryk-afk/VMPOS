@@ -8,6 +8,8 @@ import hashlib
 import hmac
 import secrets
 
+from app.i18n import tr
+
 _ALGORITHM = "pbkdf2_sha256"
 _ITERATIONS = 120_000
 
@@ -22,8 +24,9 @@ def validate_pin(pin):
         PIN_MIN_LENGTH <= len(pin) <= PIN_MAX_LENGTH
     ):
         raise ValueError(
-            f"PIN {PIN_MIN_LENGTH}–{PIN_MAX_LENGTH} ta raqamdan "
-            "iborat bo'lishi kerak."
+            tr("PIN {0}–{1} ta raqamdan iborat bo'lishi kerak.").format(
+                PIN_MIN_LENGTH, PIN_MAX_LENGTH
+            )
         )
 
     return pin
