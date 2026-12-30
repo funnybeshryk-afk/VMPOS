@@ -166,6 +166,12 @@ def main():
     from app.ui.main_window import MainWindow
 
     window = MainWindow()
+
+    # Kirish oynasi bekor qilindi — dastur ochilmaydi (avval bu
+    # Administrator huquqi bilan ochilardi).
+    if getattr(window, "login_cancelled", False):
+        sys.exit(0)
+
     window.show()
 
     if smoke_test:

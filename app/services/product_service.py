@@ -7,6 +7,8 @@ from app.models.price_tier import PriceTier
 from app.models.product import Product
 from app.models.stock_receipt import StockReceipt
 from app.models.supplier import Supplier
+from app.services.audit_service import PRODUCT_PRICE_CHANGE, AuditService
+from app.utils.money import to_money
 from app.utils.paths import (
     get_product_images_dir,
     resolve_data_path,
@@ -223,6 +225,29 @@ class ProductService:
                 barcode = (
                     product.barcode
                     or ProductService._generate_internal_barcode(session)
+                )
+
+            changes = {}
+
+            for field in ("buy_price", "sell_price"):
+                if to_money(getattr(product, field)) != to_money(
+                    data[field]
+                ):
+                    changes[field] = [
+                        to_money(getattr(product, field)),
+                        to_money(data[field]),
+                    ]
+
+            if (product.quantity or 0) != (data["quantity"] or 0):
+                changes["quantity"] = [product.quantity, data["quantity"]]
+
+            if changes:
+                AuditService.record(
+                    PRODUCT_PRICE_CHANGE,
+                    "product",
+                    product.id,
+                    {"name": product.name, "changes": changes},
+                    session=session,
                 )
 
             product.barcode = barcode

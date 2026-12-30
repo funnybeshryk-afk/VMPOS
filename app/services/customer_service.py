@@ -1,6 +1,13 @@
 from app.database.database import SessionLocal
 from app.models.customer import Customer
 from app.models.debt_payment import DebtPayment
+from app.models.shift import Shift
+from app.services.audit_service import (
+    DEBT_MANUAL_CHANGE,
+    DEBT_PAYMENT,
+    AuditService,
+)
+from app.utils.money import to_money
 
 
 class CustomerService:
@@ -80,6 +87,22 @@ class CustomerService:
                 debt_amount = 0
                 debt_date = None
 
+            old_debt = to_money(customer.debt_amount)
+
+            if to_money(debt_amount) != old_debt:
+                # Qarzni qo'lda o'zgartirish — pul harakati emas, lekin
+                # eng xavfli tahrir: har doim izi qoladi.
+                AuditService.record(
+                    DEBT_MANUAL_CHANGE,
+                    "customer",
+                    customer.id,
+                    {
+                        "debt_before": old_debt,
+                        "debt_after": to_money(debt_amount),
+                    },
+                    session=session,
+                )
+
             customer.name = data["name"]
             customer.phone = data["phone"]
             customer.address = data["address"]
@@ -97,29 +120,51 @@ class CustomerService:
             session.close()
 
     @staticmethod
-    def pay_debt(customer_id, amount):
+    def pay_debt(
+        customer_id, amount, cashier_name=None, cashier_user_id=None
+    ):
+        """Mijoz qarzini (naqd) to'laydi. Pul kassaga tushadi —
+        shuning uchun to'lov joriy ochiq smenaga yoziladi va Z-hisobotda
+        kutilgan naqdga qo'shiladi. Smena ochilmagan bo'lsa — rad."""
+
+        amount = to_money(amount)
+
         if amount <= 0:
             raise ValueError("To'lov summasi noldan katta bo'lishi kerak.")
 
         session = SessionLocal()
 
         try:
+            open_shift = (
+                session.query(Shift)
+                .filter(Shift.status == "open")
+                .first()
+            )
+
+            if open_shift is None:
+                raise ValueError(
+                    "Smena ochilmagan. Qarz to'lovi kassaga tushadi — "
+                    "avval Moliya bo'limida smenani oching."
+                )
+
             customer = session.get(Customer, customer_id)
 
             if customer is None:
                 raise ValueError("Mijoz topilmadi.")
 
-            if customer.debt_amount <= 0:
+            current_debt = to_money(customer.debt_amount)
+
+            if current_debt <= 0:
                 raise ValueError("Mijozda qarz yo'q.")
 
-            if amount > customer.debt_amount:
+            if amount > current_debt:
                 raise ValueError(
                     "To'lov summasi qarzdan katta bo'lishi mumkin emas."
                 )
 
-            customer.debt_amount -= amount
+            customer.debt_amount = current_debt - amount
 
-            if customer.debt_amount == 0:
+            if current_debt - amount <= 0:
                 customer.debt_date = None
 
             payment = DebtPayment(
@@ -127,9 +172,29 @@ class CustomerService:
                 customer_name=customer.name,
                 amount=amount,
                 type="payment",
+                cashier_name=cashier_name,
+                cashier_user_id=cashier_user_id,
+                shift_id=open_shift.id,
             )
 
             session.add(payment)
+            session.flush()
+
+            AuditService.record(
+                DEBT_PAYMENT,
+                "customer",
+                customer.id,
+                {
+                    "amount": amount,
+                    "debt_before": current_debt,
+                    "debt_after": current_debt - amount,
+                    "shift_id": open_shift.id,
+                },
+                session=session,
+                user_id=cashier_user_id,
+                user_name=cashier_name,
+            )
+
             session.commit()
             session.refresh(customer)
 

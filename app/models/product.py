@@ -2,6 +2,7 @@ from sqlalchemy import Column, Integer, String, Float, Text
 from sqlalchemy.orm import relationship
 
 from app.database.base import Base
+from app.database.types import Money
 
 
 class Product(Base):
@@ -13,8 +14,8 @@ class Product(Base):
     name = Column(String(255))
     category = Column(String(150))
 
-    buy_price = Column(Float)
-    sell_price = Column(Float)
+    buy_price = Column(Money)
+    sell_price = Column(Money)
 
     unit = Column(String(50))
 

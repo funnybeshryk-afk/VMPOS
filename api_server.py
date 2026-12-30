@@ -2,6 +2,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import sqlite3
 
+# Eslatma: v2 sxemadan boshlab pul bazada butun TIYIN — so'mga /100.
+# Bu server faqat o'qiydi; ochiq tarmoqqa chiqarmang (kirish tekshiruvi
+# yo'q).
 app = FastAPI()
 
 app.add_middleware(
@@ -22,7 +25,7 @@ def sales():
     cursor = conn.cursor()
 
     rows = cursor.execute("""
-        SELECT id, created_at, total_amount, payment_method, status
+        SELECT id, created_at, total_amount / 100.0, payment_method, status
         FROM sales
         ORDER BY id DESC
         LIMIT 20
@@ -47,7 +50,7 @@ def today_sales():
     cursor = conn.cursor()
 
     result = cursor.execute("""
-        SELECT COALESCE(SUM(total_amount), 0)
+        SELECT COALESCE(SUM(total_amount), 0) / 100.0
         FROM sales
         WHERE DATE(created_at) = DATE('now', 'localtime')
           AND status = 'completed'
@@ -57,38 +60,13 @@ def today_sales():
 
     return {"total": result[0]}
 
-@app.get("/sales")
-def sales():
-    conn = sqlite3.connect(DB)
-    cursor = conn.cursor()
-
-    rows = cursor.execute("""
-        SELECT id, created_at, total_amount, payment_method, status
-        FROM sales
-        ORDER BY id DESC
-        LIMIT 20
-    """).fetchall()
-
-    conn.close()
-
-    return [
-        {
-            "id": row[0],
-            "created_at": row[1],
-            "total_amount": row[2],
-            "payment_method": row[3],
-            "status": row[4],
-        }
-        for row in rows
-    ]
-
 @app.get("/products")
 def products():
     conn = sqlite3.connect(DB)
     cursor = conn.cursor()
 
     rows = cursor.execute("""
-        SELECT id, barcode, name, category, sell_price, unit, quantity
+        SELECT id, barcode, name, category, sell_price / 100.0, unit, quantity
         FROM products
         ORDER BY name
     """).fetchall()
@@ -115,11 +93,11 @@ def today_report():
 
     row = cursor.execute("""
         SELECT
-            COALESCE(SUM(total_amount), 0),
+            COALESCE(SUM(total_amount), 0) / 100.0,
             COUNT(*),
-            COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_amount ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_amount ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN payment_method = 'debt' THEN total_amount ELSE 0 END), 0)
+            COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total_amount ELSE 0 END), 0) / 100.0,
+            COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total_amount ELSE 0 END), 0) / 100.0,
+            COALESCE(SUM(CASE WHEN payment_method = 'debt' THEN total_amount ELSE 0 END), 0) / 100.0
         FROM sales
         WHERE DATE(created_at) = DATE('now', 'localtime')
           AND status = 'completed'
@@ -141,7 +119,7 @@ def customers():
     cursor = conn.cursor()
 
     rows = cursor.execute("""
-        SELECT id, name, phone, address, debt_amount, debt_date
+        SELECT id, name, phone, address, debt_amount / 100.0, debt_date
         FROM customers
         ORDER BY name
     """).fetchall()
