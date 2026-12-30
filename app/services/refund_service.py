@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from app.i18n import tr
 from app.database.database import SessionLocal
 from app.models.customer import Customer
 from app.models.debt_payment import DebtPayment
@@ -100,23 +101,23 @@ class RefundService:
 
             if open_shift is None:
                 raise ValueError(
-                    "Smena ochilmagan. Qaytarish pul kassasidan "
+                    tr("Smena ochilmagan. Qaytarish pul kassasidan "
                     "chiqadi — avval Moliya bo'limida smenani oching."
-                )
+ )               )
 
             sale = session.get(Sale, sale_id)
 
             if sale is None:
-                raise ValueError("Chek topilmadi.")
+                raise ValueError(tr("Chek topilmadi."))
 
             if sale.status == "refunded":
                 raise ValueError(
-                    "Bu chek allaqachon to'liq qaytarilgan."
+                    tr("Bu chek allaqachon to'liq qaytarilgan.")
                 )
 
             if not items:
                 raise ValueError(
-                    "Qaytariladigan mahsulot tanlanmagan."
+                    tr("Qaytariladigan mahsulot tanlanmagan.")
                 )
 
             previous_refunds = (
@@ -150,7 +151,7 @@ class RefundService:
                 )
 
                 if sale_item is None or sale_item.sale_id != sale.id:
-                    raise ValueError("Chek qatori topilmadi.")
+                    raise ValueError(tr("Chek qatori topilmadi."))
 
                 remaining = (
                     sale_item.quantity - sale_item.returned_quantity
@@ -158,9 +159,7 @@ class RefundService:
 
                 if quantity > remaining + _TOLERANCE:
                     raise ValueError(
-                        f"{sale_item.product_name}: qaytarish "
-                        "miqdori qoldiqdan katta bo'lishi mumkin "
-                        "emas."
+                        tr("{0}: qaytarish miqdori qoldiqdan katta bo'lishi mumkin emas.").format(sale_item.product_name)
                     )
 
                 quantity = min(quantity, remaining)
@@ -211,7 +210,7 @@ class RefundService:
 
             if total_refund <= 0:
                 raise ValueError(
-                    "Qaytariladigan mahsulot tanlanmagan."
+                    tr("Qaytariladigan mahsulot tanlanmagan.")
                 )
 
             all_sale_items = (

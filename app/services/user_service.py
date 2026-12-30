@@ -1,5 +1,6 @@
 import time
 
+from app.i18n import tr
 from app.database.database import SessionLocal
 from app.models.shift import Shift
 from app.models.user import ROLE_ADMIN, ROLE_CASHIER, User
@@ -64,10 +65,10 @@ class UserService:
         role = data.get("role")
 
         if not full_name:
-            raise ValueError("Foydalanuvchi ismini kiriting.")
+            raise ValueError(tr("Foydalanuvchi ismini kiriting."))
 
         if role not in _VALID_ROLES:
-            raise ValueError("Rol noto'g'ri tanlandi.")
+            raise ValueError(tr("Rol noto'g'ri tanlandi."))
 
         # Yangi xodim PIN'siz yaratilmaydi.
         pin_hash = hash_pin(data.get("pin"))
@@ -106,10 +107,10 @@ class UserService:
         role = data.get("role")
 
         if not full_name:
-            raise ValueError("Foydalanuvchi ismini kiriting.")
+            raise ValueError(tr("Foydalanuvchi ismini kiriting."))
 
         if role not in _VALID_ROLES:
-            raise ValueError("Rol noto'g'ri tanlandi.")
+            raise ValueError(tr("Rol noto'g'ri tanlandi."))
 
         session = SessionLocal()
 
@@ -178,8 +179,8 @@ class UserService:
 
             if open_shift is not None:
                 raise ValueError(
-                    "Bu foydalanuvchi hozir ochiq smenaga "
-                    "biriktirilgan."
+                    tr("Bu foydalanuvchi hozir ochiq smenaga "
+                    "biriktirilgan.")
                 )
 
             AuditService.record(
@@ -211,7 +212,7 @@ class UserService:
 
         if other_admins == 0:
             raise ValueError(
-                "Kamida bitta Administrator qolishi kerak."
+                tr("Kamida bitta Administrator qolishi kerak.")
             )
 
 
@@ -334,12 +335,12 @@ class UserService:
             user = session.get(User, user_id)
 
             if user is None:
-                raise ValueError("Foydalanuvchi topilmadi.")
+                raise ValueError(tr("Foydalanuvchi topilmadi."))
 
             if UserService.login_state(user) != AUTH_NEEDS_SETUP:
                 raise ValueError(
-                    "PIN'ni faqat Administrator Xodimlar bo'limida "
-                    "o'rnatishi mumkin."
+                    tr("PIN'ni faqat Administrator Xodimlar bo'limida "
+                    "o'rnatishi mumkin.")
                 )
 
             user.pin_hash = hash_pin(pin)

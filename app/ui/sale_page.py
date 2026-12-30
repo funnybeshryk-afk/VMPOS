@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -25,6 +25,7 @@ from app.ui.customer_picker_dialog import CustomerPickerDialog
 from app.ui.mixed_payment_dialog import MixedPaymentDialog
 from app.ui.payment_dialog import PaymentDialog
 from app.ui.quantity_edit_dialog import QuantityEditDialog
+from app.ui.scan_capture import ScanCapture
 from app.ui.weight_dialog import WeightDialog
 from app.utils.formatters import format_money, format_quantity
 from app.utils.icons import load_checkable_icon, load_icon
@@ -34,7 +35,7 @@ from app.utils.sounds import (
     play_error_sound,
     play_payment_sound,
 )
-from app.widgets.badge import stock_status_badge
+from app.widgets.badge import resolve_stock_status
 from app.widgets.category_bar import CategoryBar
 from app.widgets.animated_number import AnimatedNumber
 from app.widgets.cart_list import CartList
@@ -43,6 +44,7 @@ from app.widgets.product_grid import ProductGrid
 from app.widgets.secondary_button import SecondaryButton
 from app.widgets.shift_status_panel import ShiftStatusPanel
 from app.widgets.success_button import SuccessButton
+from app.i18n import tr
 
 _SHIFT_REFRESH_INTERVAL_MS = 60_000
 _VIEW_TOGGLE_ICON_SIZE = 24
@@ -55,6 +57,7 @@ class SalePage(QWidget):
         super().__init__()
 
         self.cart = {}
+        self._shown_products = []
         self.selected_category = None
         self.current_shift = None
 
@@ -68,7 +71,7 @@ class SalePage(QWidget):
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("searchInput")
         self.search_edit.setPlaceholderText(
-            "Shtrix-kod yoki nomi bo'yicha qidirish..."
+            tr("Shtrix-kod yoki nomi bo'yicha qidirish...")
         )
         self.search_edit.textChanged.connect(self.search_products)
         self.search_edit.returnPressed.connect(
@@ -97,16 +100,22 @@ class SalePage(QWidget):
         self.products_table = DataTable()
         self.products_table.setColumnCount(5)
         self.products_table.setHorizontalHeaderLabels([
-            "Shtrix-kod",
-            "Mahsulot",
-            "Narxi",
-            "Qoldiq",
-            "Holat",
+            tr("Shtrix-kod"),
+            tr("Mahsulot"),
+            tr("Narxi"),
+            tr("Qoldiq"),
+            tr("Holat"),
         ])
         self.products_table.pin_column_width(4)
         self.products_table.cellDoubleClicked.connect(
             self.on_product_double_clicked
         )
+
+        # Sensorli tugmalar/ro'yxatlar klaviatura fokusini OLMASIN: fokus
+        # doim qidiruv maydonida qoladi — skaner (klaviatura sifatida
+        # yozadi) tap'dan keyin ham ishlashi uchun.
+        self.product_grid.setFocusPolicy(Qt.NoFocus)
+        self.products_table.setFocusPolicy(Qt.NoFocus)
 
         self.products_view_stack = QStackedWidget()
         self.products_view_stack.addWidget(self.product_grid)
@@ -122,6 +131,11 @@ class SalePage(QWidget):
         main_layout.addWidget(self._build_cart_card(), 2)
 
         self.setup_shortcuts()
+
+        # Qo'shimcha himoya: fokus boshqa vidjetga tushib qolgan bo'lsa ham
+        # (yopilgan dialog va h.k.) skaner raqamlari qidiruv maydoniga o'tadi.
+        self._scan_capture = ScanCapture(self, self.search_edit)
+
         self.load_products()
         self.update_cart_table()
 
@@ -157,7 +171,7 @@ class SalePage(QWidget):
         head.setObjectName("cartHead")
         head.setFixedHeight(66)
 
-        cart_title = QLabel("Korzina")
+        cart_title = QLabel(tr("Korzina"))
         cart_title.setObjectName("cartTitle")
 
         self.cart_count_label = QLabel("0")
@@ -167,10 +181,11 @@ class SalePage(QWidget):
         self.cart_count_label.setAlignment(Qt.AlignCenter)
 
         # "Yangi savdo" (F5) — korzinani tozalaydi.
-        self.new_sale_button = QPushButton("Tozalash")
+        self.new_sale_button = QPushButton(tr("Tozalash"))
         self.new_sale_button.setObjectName("clearCartButton")
         self.new_sale_button.setCursor(Qt.PointingHandCursor)
-        self.new_sale_button.setToolTip("Yangi savdo (F5)")
+        self.new_sale_button.setFocusPolicy(Qt.NoFocus)
+        self.new_sale_button.setToolTip(tr("Yangi savdo (F5)"))
         self.new_sale_button.clicked.connect(self.clear_cart)
 
         head_row = QHBoxLayout(head)
@@ -191,8 +206,10 @@ class SalePage(QWidget):
         self.shift_panel = ShiftStatusPanel()
 
         self.cart_list = CartList()
+        self.cart_list.setFocusPolicy(Qt.NoFocus)
         self.cart_list.changeRequested.connect(self.change_quantity)
         self.cart_list.editRequested.connect(self.edit_quantity)
+        self.cart_list.removeRequested.connect(self.remove_item)
 
         self.cart_empty_state = self.build_cart_empty_state()
 
@@ -207,7 +224,7 @@ class SalePage(QWidget):
         total_box.setObjectName("totalBox")
         total_box.setFixedHeight(76)
 
-        caption = QLabel("Jami")
+        caption = QLabel(tr("Jami"))
         caption.setObjectName("cartTotalCaption")
 
         self.total_label = QLabel()
@@ -229,9 +246,10 @@ class SalePage(QWidget):
         # yagona izumrud katta tugma ("pul qabul qilindi"). Karta,
         # aralash va nasiya — kamroq ishlatiladi: konturli, bir qatorda.
         self.cash_payment_button = SuccessButton(
-            "Naqd pul bilan to'lash",
+            tr("Naqd pul bilan to'lash"),
             large=True,
         )
+        self.cash_payment_button.setFocusPolicy(Qt.NoFocus)
         self.cash_payment_button.clicked.connect(
             lambda: self.complete_sale("cash")
         )
@@ -241,16 +259,16 @@ class SalePage(QWidget):
         self.cash_payment_button.setIconSize(QSize(24, 24))
 
         self.card_payment_button = self._make_alt_pay_button(
-            "Karta", "credit-card", "card"
+            tr("Karta"), "credit-card", "card"
         )
         self.mixed_payment_button = self._make_alt_pay_button(
-            "Aralash", "shuffle", "mixed"
+            tr("Aralash"), "shuffle", "mixed"
         )
         # Nasiya — pul kassaga tushmaydi, mijoz qarziga yoziladi,
         # shuning uchun majburiy mijoz tanlovi bilan (complete_sale
         # ichida).
         self.debt_payment_button = self._make_alt_pay_button(
-            "Nasiya", "clock", "debt"
+            tr("Nasiya"), "clock", "debt"
         )
 
         alt_row = QHBoxLayout()
@@ -275,12 +293,13 @@ class SalePage(QWidget):
         return (
             f"{format_money(value)} "
             "<span style='font-size:18px;font-weight:500;"
-            "color:#a8a29e'>so'm</span>"
+            f"color:#a8a29e'>{tr("so'm")}</span>"
         )
 
     def _make_alt_pay_button(self, text, icon_name, method):
         button = SecondaryButton(text)
         button.setObjectName("payAlt")
+        button.setFocusPolicy(Qt.NoFocus)
         button.clicked.connect(lambda: self.complete_sale(method))
         button.setIcon(load_icon(icon_name, color="#44403c", size=18))
         button.setIconSize(QSize(18, 18))
@@ -298,7 +317,7 @@ class SalePage(QWidget):
         self._view_toggle_group.setExclusive(True)
 
         self.grid_view_button = self._make_view_toggle_button(
-            "grid", "Katakcha ko'rinishi"
+            "grid", tr("Katakcha ko'rinishi")
         )
         self.grid_view_button.setChecked(True)
         self.grid_view_button.clicked.connect(
@@ -306,7 +325,7 @@ class SalePage(QWidget):
         )
 
         self.list_view_button = self._make_view_toggle_button(
-            "list", "Ro'yxat ko'rinishi"
+            "list", tr("Ro'yxat ko'rinishi")
         )
         self.list_view_button.clicked.connect(
             lambda: self.set_view_mode("list")
@@ -322,6 +341,7 @@ class SalePage(QWidget):
         button.setObjectName("viewToggleButton")
         button.setCheckable(True)
         button.setCursor(Qt.PointingHandCursor)
+        button.setFocusPolicy(Qt.NoFocus)
         button.setToolTip(tooltip)
         button.setIcon(
             load_checkable_icon(
@@ -344,6 +364,7 @@ class SalePage(QWidget):
             self.products_view_stack.setCurrentWidget(
                 self.products_table
             )
+            self._populate_table(self._shown_products)
         else:
             self.products_view_stack.setCurrentWidget(
                 self.product_grid
@@ -426,34 +447,55 @@ class SalePage(QWidget):
 
     def populate_products(self, products):
         self.product_grid.set_products(products)
-        self.products_table.setRowCount(len(products))
+        self._shown_products = list(products)
 
-        for row, product in enumerate(products):
-            barcode_item = QTableWidgetItem(product.barcode)
-            barcode_item.setData(Qt.UserRole, product.id)
+        # "Ro'yxat" jadvali FAQAT ko'rinib turganda to'ldiriladi. Avval u
+        # har bir harf bosilganda (skaner 13 raqamni bir zumda yuboradi)
+        # yashirin holda ham to'liq qayta qurilar edi — 1000 mahsulotda
+        # ~0,5 s, ya'ni skaner "ishlamayotgandek" qotib qolardi.
+        if self.products_view_stack.currentWidget() is self.products_table:
+            self._populate_table(self._shown_products)
 
-            self.products_table.setItem(row, 0, barcode_item)
-            self.products_table.setItem(
-                row, 1, QTableWidgetItem(product.name)
-            )
-            self.products_table.setItem(
-                row,
-                2,
-                QTableWidgetItem(format_money(product.sell_price)),
-            )
-            self.products_table.setItem(
-                row,
-                3,
-                QTableWidgetItem(format_quantity(product.quantity)),
-            )
-            self.products_table.setCellWidget(
-                row,
-                4,
-                stock_status_badge(
-                    product.quantity,
-                    product.min_quantity,
-                ),
-            )
+    # Qoldiq holati matn rangi (jadvaldagi har qator uchun alohida vidjet
+    # o'rniga — vidjet yaratish juda sekin edi).
+    _STATUS_COLORS = {
+        "success": "#065f46",
+        "warning": "#92400e",
+        "danger": "#991b1b",
+        "neutral": "#44403c",
+    }
+
+    def _populate_table(self, products):
+        table = self.products_table
+        table.setUpdatesEnabled(False)
+
+        try:
+            table.setRowCount(len(products))
+
+            for row, product in enumerate(products):
+                barcode_item = QTableWidgetItem(product.barcode)
+                barcode_item.setData(Qt.UserRole, product.id)
+
+                status_text, variant = resolve_stock_status(
+                    product.quantity, product.min_quantity
+                )
+                status_item = QTableWidgetItem(status_text)
+                status_item.setForeground(
+                    QBrush(QColor(self._STATUS_COLORS.get(variant, "#44403c")))
+                )
+                status_item.setTextAlignment(Qt.AlignCenter)
+
+                table.setItem(row, 0, barcode_item)
+                table.setItem(row, 1, QTableWidgetItem(product.name))
+                table.setItem(
+                    row, 2, QTableWidgetItem(format_money(product.sell_price))
+                )
+                table.setItem(
+                    row, 3, QTableWidgetItem(format_quantity(product.quantity))
+                )
+                table.setItem(row, 4, status_item)
+        finally:
+            table.setUpdatesEnabled(True)
 
     def search_products(self, text):
         text = text.strip().lower()
@@ -496,8 +538,8 @@ class SalePage(QWidget):
 
         QMessageBox.warning(
             self,
-            "Diqqat",
-            "Mahsulot topilmadi.",
+            tr("Diqqat"),
+            tr("Mahsulot topilmadi."),
         )
         self.search_edit.selectAll()
 
@@ -515,13 +557,15 @@ class SalePage(QWidget):
         if product is None:
             return
 
+        self._sync_stock(product)
+
         if product.quantity <= 0:
             play_error_sound()
 
             QMessageBox.warning(
                 self,
-                "Diqqat",
-                f"Qoldiq yo'q: {product.name}",
+                tr("Diqqat"),
+                tr("Qoldiq yo'q: {0}").format(product.name),
             )
             return
 
@@ -549,6 +593,8 @@ class SalePage(QWidget):
         if product is None:
             return
 
+        self._sync_stock(product)
+
         # Ehtiyot chorasi: yuqorida add_product() nolinchi qoldiqni
         # allaqachon to'xtatadi, lekin bu yerda ham tekshiruv qoldiq —
         # korzinada 0 miqdorli qator hech qachon paydo bo'lmasligi kerak.
@@ -567,8 +613,8 @@ class SalePage(QWidget):
 
             QMessageBox.warning(
                 self,
-                "Diqqat",
-                f"Qoldiq yetarli emas: {product.name}",
+                tr("Diqqat"),
+                tr("Qoldiq yetarli emas: {0}").format(product.name),
             )
             return
 
@@ -600,6 +646,21 @@ class SalePage(QWidget):
 
         return unit_price, is_wholesale
 
+    def _sync_stock(self, product):
+        """Katalog sahifa ochilganda yuklanadi — shu orasida qoldiq
+        o'zgargan bo'lishi mumkin (boshqa savdo, tahrir, tovar chiqimi).
+        Korzinaga qo'shish/o'zgartirishdan oldin haqiqiy qoldiqni bazadan
+        olamiz: aks holda kassir "bor" deb ko'rgan mahsulot to'lov
+        paytida "qoldiq yetarli emas" bo'lib chiqardi."""
+
+        fresh = ProductService.get_product(product.id)
+
+        if fresh is None or fresh.quantity == product.quantity:
+            return
+
+        product.quantity = fresh.quantity
+        self.populate_products(self._shown_products)
+
     def _find_product(self, product_id):
         for product in self.products:
             if product.id == product_id:
@@ -626,14 +687,15 @@ class SalePage(QWidget):
             return
 
         product = item["product"]
+        self._sync_stock(product)
 
         if new_quantity > product.quantity:
             play_error_sound()
 
             QMessageBox.warning(
                 self,
-                "Diqqat",
-                f"Qoldiq yetarli emas: {product.name}",
+                tr("Diqqat"),
+                tr("Qoldiq yetarli emas: {0}").format(product.name),
             )
             return
 
@@ -646,6 +708,7 @@ class SalePage(QWidget):
         item = self.cart[product_id]
 
         product = item["product"]
+        self._sync_stock(product)
 
         dialog = QuantityEditDialog(
             product,
@@ -677,13 +740,17 @@ class SalePage(QWidget):
         """Delete tugmasi: korzinada tanlangan (bosilgan) qatorni olib
         tashlaydi."""
 
-        product_id = self.cart_list.selected_product_id()
+        self.remove_item(self.cart_list.selected_product_id())
+
+    def remove_item(self, product_id):
+        """Mahsulotni korzinadan butunlay olib tashlaydi (× tugmasi)."""
 
         if product_id not in self.cart:
             return
 
         del self.cart[product_id]
         self.update_cart_table()
+        self.focus_search()
 
     def clear_cart(self):
         self.cart.clear()
@@ -731,17 +798,17 @@ class SalePage(QWidget):
         if self.current_shift is None:
             QMessageBox.warning(
                 self,
-                "Diqqat",
-                "Sotish uchun avval Moliya bo'limida smenani "
-                "oching.",
+                tr("Diqqat"),
+                tr("Sotish uchun avval Moliya bo'limida smenani "
+                "oching."),
             )
             return
 
         if not self.cart:
             QMessageBox.warning(
                 self,
-                "Diqqat",
-                "Korzina bo'sh.",
+                tr("Diqqat"),
+                tr("Korzina bo'sh."),
             )
             return
 
@@ -820,7 +887,7 @@ class SalePage(QWidget):
 
             QMessageBox.warning(
                 self,
-                "Diqqat",
+                tr("Diqqat"),
                 str(error),
             )
             return
@@ -830,8 +897,8 @@ class SalePage(QWidget):
 
             QMessageBox.critical(
                 self,
-                "Xatolik",
-                "Savdoni saqlashda xatolik yuz berdi.",
+                tr("Xatolik"),
+                tr("Savdoni saqlashda xatolik yuz berdi."),
             )
             return
 
@@ -841,20 +908,16 @@ class SalePage(QWidget):
 
         if payment_method == "debt":
             result_text = (
-                f"Savdo #{sale.id} muvaffaqiyatli saqlandi.\n"
-                f"Qarzga yozildi: {format_money(debt_amount)} so'm\n"
-                f"Hoziroq naqd qabul qilindi: "
-                f"{format_money(sale.paid_amount)} so'm"
+                tr("Savdo #{0} muvaffaqiyatli saqlandi.\nQarzga yozildi: {1} so'm\nHoziroq naqd qabul qilindi: {2} so'm").format(sale.id, format_money(debt_amount), format_money(sale.paid_amount))
             )
         else:
             result_text = (
-                f"Savdo #{sale.id} muvaffaqiyatli saqlandi.\n"
-                f"Qaytim: {format_money(sale.change_amount)} so'm"
+                tr("Savdo #{0} muvaffaqiyatli saqlandi.\nQaytim: {1} so'm").format(sale.id, format_money(sale.change_amount))
             )
 
         QMessageBox.information(
             self,
-            "Muvaffaqiyatli",
+            tr("Muvaffaqiyatli"),
             result_text,
         )
 
@@ -873,11 +936,11 @@ class SalePage(QWidget):
         )
         icon_label.setAlignment(Qt.AlignCenter)
 
-        title_label = QLabel("Savat bo'sh")
+        title_label = QLabel(tr("Savat bo'sh"))
         title_label.setObjectName("cartEmptyTitle")
         title_label.setAlignment(Qt.AlignCenter)
 
-        subtitle_label = QLabel("Mahsulot tanlang")
+        subtitle_label = QLabel(tr("Mahsulot tanlang"))
         subtitle_label.setObjectName("cartEmptySubtitle")
         subtitle_label.setAlignment(Qt.AlignCenter)
 

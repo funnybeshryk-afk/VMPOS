@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from app.i18n import tr
 from app.database.database import SessionLocal
 from app.models.customer import Customer
 from app.models.debt_payment import DebtPayment
@@ -38,7 +39,7 @@ class SaleService:
         """
 
         if payment_method not in _PAYMENT_METHODS:
-            raise ValueError("To'lov turi noto'g'ri.")
+            raise ValueError(tr("To'lov turi noto'g'ri."))
 
         session = SessionLocal()
 
@@ -51,18 +52,18 @@ class SaleService:
 
             if open_shift is None:
                 raise ValueError(
-                    "Smena ochilmagan. Avval Moliya bo'limida "
-                    "smenani oching."
+                    tr("Smena ochilmagan. Avval Moliya bo'limida "
+                    "smenani oching.")
                 )
 
             if shift_id is not None and shift_id != open_shift.id:
                 raise ValueError(
-                    "Smena o'zgargan. Sahifani yangilab, qayta "
-                    "urinib ko'ring."
+                    tr("Smena o'zgargan. Sahifani yangilab, qayta "
+                    "urinib ko'ring.")
                 )
 
             if not cart:
-                raise ValueError("Savat bo'sh.")
+                raise ValueError(tr("Savat bo'sh."))
 
             total_amount = ZERO
             lines = []
@@ -73,19 +74,19 @@ class SaleService:
 
                 if quantity is None or quantity <= 0:
                     raise ValueError(
-                        f"Miqdor noto'g'ri: {cart_product.name}"
+                        tr("Miqdor noto'g'ri: {0}").format(cart_product.name)
                     )
 
                 product = session.get(Product, cart_product.id)
 
                 if product is None:
                     raise ValueError(
-                        f"Mahsulot topilmadi: {cart_product.name}"
+                        tr("Mahsulot topilmadi: {0}").format(cart_product.name)
                     )
 
                 if (product.quantity or 0) < quantity:
                     raise ValueError(
-                        f"Qoldiq yetarli emas: {product.name}"
+                        tr("Qoldiq yetarli emas: {0}").format(product.name)
                     )
 
                 # Narx bu yerda, checkout paytida, serverda qayta
@@ -109,7 +110,7 @@ class SaleService:
             if payment_method == "debt":
                 if not customer_id:
                     raise ValueError(
-                        "Nasiya savdo uchun mijozni tanlash shart."
+                        tr("Nasiya savdo uchun mijozni tanlash shart.")
                     )
 
                 # UI ko'rsatgan summaga ishonilmaydi — narx kabi bu
@@ -124,14 +125,14 @@ class SaleService:
 
                 if debt <= 0:
                     raise ValueError(
-                        "Qarzga yoziladigan summa noldan katta "
-                        "bo'lishi kerak."
+                        tr("Qarzga yoziladigan summa noldan katta "
+                        "bo'lishi kerak.")
                     )
 
                 if debt > total_amount:
                     raise ValueError(
-                        "Qarzga yoziladigan summa chek jamisidan "
-                        "katta bo'lishi mumkin emas."
+                        tr("Qarzga yoziladigan summa chek jamisidan "
+                        "katta bo'lishi mumkin emas.")
                     )
 
                 # Qolgani (total - debt) hoziroq naqd qabul qilinadi —
@@ -143,7 +144,7 @@ class SaleService:
 
             elif payment_method == "cash":
                 if paid < total_amount:
-                    raise ValueError("Berilgan summa yetarli emas.")
+                    raise ValueError(tr("Berilgan summa yetarli emas."))
 
                 cash = total_amount
                 card = ZERO
@@ -158,7 +159,7 @@ class SaleService:
             else:  # mixed
                 if cash_amount is None or card_amount is None:
                     raise ValueError(
-                        "Aralash to'lov summalari ko'rsatilmagan."
+                        tr("Aralash to'lov summalari ko'rsatilmagan.")
                     )
 
                 cash = to_money(cash_amount)
@@ -166,13 +167,13 @@ class SaleService:
 
                 if cash < 0 or card < 0:
                     raise ValueError(
-                        "Summalar manfiy bo'lishi mumkin emas."
+                        tr("Summalar manfiy bo'lishi mumkin emas.")
                     )
 
                 if cash + card != total_amount:
                     raise ValueError(
-                        "Naqd va karta summalari jami chek "
-                        "summasiga teng emas."
+                        tr("Naqd va karta summalari jami chek "
+                        "summasiga teng emas.")
                     )
 
                 paid = cash + card
@@ -210,7 +211,7 @@ class SaleService:
                 customer = session.get(Customer, customer_id)
 
                 if customer is None:
-                    raise ValueError("Mijoz topilmadi.")
+                    raise ValueError(tr("Mijoz topilmadi."))
 
                 # Qarz hozir 0 bo'lsa — yangi qarz davri boshlanadi,
                 # sana bugungiga o'rnatiladi. Qarz allaqachon bor
