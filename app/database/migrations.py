@@ -28,6 +28,7 @@ def _register_models():
     yerga ham qo'shing."""
 
     import app.models.app_setting  # noqa: F401
+    import app.models.audit_log  # noqa: F401
     import app.models.customer  # noqa: F401
     import app.models.debt_payment  # noqa: F401
     import app.models.price_tier  # noqa: F401
@@ -95,6 +96,10 @@ def prepare_database():
     try:
         Base.metadata.create_all(bind=engine)
         apply_migrations()
+
+        if existed:
+            apply_data_migrations(db_version)
+
         _write_schema_version(SCHEMA_VERSION)
     except Exception:
         logger.exception("Migratsiya yiqildi")
@@ -132,6 +137,9 @@ def apply_migrations():
             "status": (
                 "VARCHAR(20) NOT NULL DEFAULT 'completed'"
             ),
+            "shift_id": "INTEGER",
+            "cashier_name": "VARCHAR(255)",
+            "cashier_user_id": "INTEGER",
             "cash_amount": (
                 "FLOAT NOT NULL DEFAULT 0"
             ),
@@ -151,6 +159,21 @@ def apply_migrations():
         },
         "shifts": {
             "cashier_user_id": "INTEGER",
+            "refund_count": "INTEGER NOT NULL DEFAULT 0",
+            "refund_total": "FLOAT NOT NULL DEFAULT 0",
+            "refund_cash_total": "FLOAT NOT NULL DEFAULT 0",
+            "refund_card_total": "FLOAT NOT NULL DEFAULT 0",
+            "debt_payment_total": "FLOAT NOT NULL DEFAULT 0",
+        },
+        "refunds": {
+            "shift_id": "INTEGER",
+            "cash_amount": "FLOAT NOT NULL DEFAULT 0",
+            "card_amount": "FLOAT NOT NULL DEFAULT 0",
+            "debt_amount": "FLOAT NOT NULL DEFAULT 0",
+            "legacy_netted": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "users": {
+            "pin_hash": "VARCHAR(255)",
         },
         "products": {
             "image_path": "VARCHAR(255)",
@@ -212,3 +235,127 @@ def apply_migrations():
                         "ELSE 0 END"
                     )
                 )
+
+        # Yangi ustunlarga indeks (create_all faqat yangi jadvallarga
+        # indeks qo'yadi).
+        for index_name, table_name, column_name in _INDEXES:
+            if table_name in table_names:
+                connection.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table_name} ({column_name})"
+                    )
+                )
+
+
+_INDEXES = [
+    ("ix_sales_shift_id", "sales", "shift_id"),
+    ("ix_refunds_shift_id", "refunds", "shift_id"),
+]
+
+# v2 gacha pul so'mda (float) saqlangan; v2 dan boshlab — butun tiyin
+# (app/database/types.py, Money). Faqat v2 dan OLDIN mavjud bo'lgan pul
+# ustunlari — ular bir marta x100 qilinadi.
+_LEGACY_MONEY_COLUMNS = {
+    "products": ["buy_price", "sell_price"],
+    "price_tiers": ["price"],
+    "sales": [
+        "total_amount",
+        "paid_amount",
+        "change_amount",
+        "cash_amount",
+        "card_amount",
+    ],
+    "sale_items": ["price", "line_total"],
+    "refunds": ["total_amount"],
+    "refund_items": ["unit_price", "line_total"],
+    "customers": ["debt_amount"],
+    "debt_payments": ["amount"],
+    "shifts": [
+        "opening_cash_amount",
+        "closing_cash_amount",
+        "expected_cash_amount",
+        "cash_difference",
+        "total_amount",
+        "cash_total",
+        "card_total",
+    ],
+}
+
+
+def _migrate_to_v2(connection, table_names):
+    """Pul -> butun tiyin; eski cheklarni smenaga bog'lash; eski
+    qaytarishlarni "chekdan allaqachon ayirilgan" deb belgilash.
+
+    Bitta tranzaksiyada bajariladi — yiqilsa, prepare_database()
+    bazani migratsiyadan oldingi zaxiradan tiklaydi.
+    """
+
+    for table_name, column_names in _LEGACY_MONEY_COLUMNS.items():
+        if table_name not in table_names:
+            continue
+
+        assignments = ", ".join(
+            f"{column} = ROUND({column} * 100)"
+            for column in column_names
+        )
+        connection.execute(text(f"UPDATE {table_name} SET {assignments}"))
+
+    if "refunds" in table_names:
+        # v2 dan oldingi qaytarishlar chek summasidan ayirilgan —
+        # hisobotda ikkinchi marta ayirmaslik uchun belgilaymiz.
+        connection.execute(text("UPDATE refunds SET legacy_netted = 1"))
+
+    if "shifts" in table_names:
+        # Eski cheklar va qarz to'lovlari smenaga vaqt oralig'i bo'yicha
+        # bog'lanadi (avval Z-hisobot aynan shunday hisoblanardi).
+        shift_lookup = (
+            "(SELECT s.id FROM shifts s "
+            "WHERE {table}.created_at >= s.opened_at "
+            "AND (s.closed_at IS NULL OR {table}.created_at <= s.closed_at) "
+            "ORDER BY s.opened_at DESC LIMIT 1)"
+        )
+
+        if "sales" in table_names:
+            connection.execute(
+                text(
+                    "UPDATE sales SET shift_id = "
+                    + shift_lookup.format(table="sales")
+                    + " WHERE shift_id IS NULL"
+                )
+            )
+
+        if "debt_payments" in table_names:
+            connection.execute(
+                text(
+                    "UPDATE debt_payments SET shift_id = "
+                    + shift_lookup.format(table="debt_payments")
+                    + " WHERE shift_id IS NULL AND type = 'payment'"
+                )
+            )
+
+
+_DATA_MIGRATIONS = [
+    (2, _migrate_to_v2),
+]
+
+
+def apply_data_migrations(db_version):
+    """Mavjud bazada faqat hali bajarilmagan (db_version dan katta)
+    ma'lumot migratsiyalarini ishga tushiradi. Yangi bazada
+    chaqirilmaydi — u darhol joriy formatda yaratiladi."""
+
+    pending = [
+        migration
+        for version, migration in _DATA_MIGRATIONS
+        if version > db_version
+    ]
+
+    if not pending:
+        return
+
+    table_names = inspect(engine).get_table_names()
+
+    with engine.begin() as connection:
+        for migration in pending:
+            migration(connection, table_names)

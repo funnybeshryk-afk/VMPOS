@@ -1,52 +1,50 @@
 from datetime import datetime
 
 from app.database.database import SessionLocal
+from app.models.debt_payment import DebtPayment
+from app.models.refund import Refund
 from app.models.sale import Sale
 from app.models.shift import Shift
+from app.services.audit_service import SHIFT_CLOSE, SHIFT_OPEN, AuditService
+from app.services.sale_service import summarize_money
+from app.utils.money import money_float, to_money
 
 
 class ShiftService:
 
     @staticmethod
-    def _summarize_sales_between(start, end):
-        session = SessionLocal()
+    def _summarize_shift(session, shift_id):
+        """Smena hisobi — vaqt oralig'i bo'yicha emas, shift_id bo'yicha:
+        shu smenada urilgan cheklar, shu smenada qilingan qaytarishlar
+        (qaysi smenaning cheki bo'lishidan qat'i nazar) va shu smenada
+        kassaga tushgan qarz to'lovlari."""
 
-        sales = (
-            session.query(Sale)
-            .filter(Sale.created_at >= start)
-            .filter(Sale.created_at <= end)
+        sales = session.query(Sale).filter(Sale.shift_id == shift_id).all()
+        refunds = (
+            session.query(Refund)
+            .filter(Refund.shift_id == shift_id)
+            .filter(Refund.legacy_netted == 0)
+            .all()
+        )
+        debt_payments = (
+            session.query(DebtPayment)
+            .filter(DebtPayment.shift_id == shift_id)
+            .filter(DebtPayment.type == "payment")
             .all()
         )
 
-        session.close()
+        return summarize_money(sales, refunds, debt_payments)
 
-        sales_count = 0
-        total_amount = 0
-        cash_total = 0
-        card_total = 0
+    @staticmethod
+    def expected_cash(shift, summary):
+        """Kassada bo'lishi kerak bo'lgan naqd: boshlang'ich + naqd
+        savdo - naqd qaytarish + naqd qarz to'lovlari."""
 
-        for sale in sales:
-            # SaleService.get_summary_by_date'dagi kabi — to'liq
-            # qaytarilgan chek chiqarib tashlanadi, qisman qaytarilgan
-            # esa (RefundService tomonidan allaqachon kamaytirilgan
-            # summalari bilan) hisobga kiradi.
-            if sale.status == "refunded":
-                continue
-
-            sales_count += 1
-            total_amount += sale.total_amount
-            # SaleService.get_summary_by_date'dagi kabi —
-            # cash_amount/card_amount orqali, payment_method orqali emas,
-            # aks holda "mixed" savdo to'liq naqdga tushib qolardi.
-            cash_total += sale.cash_amount
-            card_total += sale.card_amount
-
-        return {
-            "sales_count": sales_count,
-            "total_amount": total_amount,
-            "cash_total": cash_total,
-            "card_total": card_total,
-        }
+        return money_float(
+            to_money(shift.opening_cash_amount)
+            + to_money(summary["cash_total"])
+            + to_money(summary["debt_payment_total"])
+        )
 
     @staticmethod
     def get_open_shift():
@@ -79,9 +77,19 @@ class ShiftService:
     @staticmethod
     def get_shift_preview(shift):
         """Ochiq smenaning joriy (hali yakunlanmagan) hisobi."""
-        return ShiftService._summarize_sales_between(
-            shift.opened_at, datetime.now()
+
+        session = SessionLocal()
+
+        try:
+            summary = ShiftService._summarize_shift(session, shift.id)
+        finally:
+            session.close()
+
+        summary["expected_cash_amount"] = ShiftService.expected_cash(
+            shift, summary
         )
+
+        return summary
 
     @staticmethod
     def open_shift(
@@ -116,6 +124,19 @@ class ShiftService:
                 status="open",
             )
             session.add(shift)
+            session.flush()
+
+            AuditService.record(
+                SHIFT_OPEN,
+                "shift",
+                shift.id,
+                {
+                    "cashier": cashier_name,
+                    "opening_cash": opening_cash_amount,
+                },
+                session=session,
+            )
+
             session.commit()
             session.refresh(shift)
 
@@ -146,25 +167,44 @@ class ShiftService:
             if shift.status != "open":
                 raise ValueError("Bu smena allaqachon yopilgan.")
 
-            summary = ShiftService._summarize_sales_between(
-                shift.opened_at, datetime.now()
-            )
+            summary = ShiftService._summarize_shift(session, shift.id)
 
-            expected_cash_amount = (
-                shift.opening_cash_amount + summary["cash_total"]
+            expected_cash_amount = ShiftService.expected_cash(
+                shift, summary
             )
+            closing = to_money(closing_cash_amount)
 
             shift.closed_at = datetime.now()
             shift.sales_count = summary["sales_count"]
             shift.total_amount = summary["total_amount"]
             shift.cash_total = summary["cash_total"]
             shift.card_total = summary["card_total"]
-            shift.closing_cash_amount = closing_cash_amount
+            shift.refund_count = summary["refund_count"]
+            shift.refund_total = summary["refund_total"]
+            shift.refund_cash_total = summary["refund_cash_total"]
+            shift.refund_card_total = summary["refund_card_total"]
+            shift.debt_payment_total = summary["debt_payment_total"]
+            shift.closing_cash_amount = closing
             shift.expected_cash_amount = expected_cash_amount
-            shift.cash_difference = (
-                closing_cash_amount - expected_cash_amount
+            shift.cash_difference = closing - to_money(
+                expected_cash_amount
             )
             shift.status = "closed"
+
+            AuditService.record(
+                SHIFT_CLOSE,
+                "shift",
+                shift.id,
+                {
+                    "expected_cash": expected_cash_amount,
+                    "counted_cash": closing,
+                    "difference": shift.cash_difference,
+                    "sales_total": summary["sales_total"],
+                    "refund_total": summary["refund_total"],
+                    "debt_payment_total": summary["debt_payment_total"],
+                },
+                session=session,
+            )
 
             session.commit()
             session.refresh(shift)

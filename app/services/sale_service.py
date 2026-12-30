@@ -1,11 +1,18 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from app.database.database import SessionLocal
 from app.models.customer import Customer
 from app.models.debt_payment import DebtPayment
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
+from app.models.refund import Refund
+from app.models.shift import Shift
+from app.services.audit_service import SALE_CREATE, AuditService
 from app.services.product_service import ProductService
+from app.utils.money import ZERO, money_float, to_money
+
+_PAYMENT_METHODS = {"cash", "card", "mixed", "debt"}
 
 
 class SaleService:
@@ -23,16 +30,51 @@ class SaleService:
         debt_amount=None,
         shift_id=None,
     ):
+        """Chekni saqlaydi. Barcha pul hisobi Decimal'da, tiyingacha.
+
+        Ochiq smenasiz chek yozilmaydi: chek har doim joriy ochiq
+        smenaga bog'lanadi (shift_id UI'dan kelsa ham, faqat ochiq
+        smenaga mos bo'lsa qabul qilinadi).
+        """
+
+        if payment_method not in _PAYMENT_METHODS:
+            raise ValueError("To'lov turi noto'g'ri.")
+
         session = SessionLocal()
 
         try:
-            total_amount = 0
-            products = {}
-            unit_prices = {}
+            open_shift = (
+                session.query(Shift)
+                .filter(Shift.status == "open")
+                .first()
+            )
+
+            if open_shift is None:
+                raise ValueError(
+                    "Smena ochilmagan. Avval Moliya bo'limida "
+                    "smenani oching."
+                )
+
+            if shift_id is not None and shift_id != open_shift.id:
+                raise ValueError(
+                    "Smena o'zgargan. Sahifani yangilab, qayta "
+                    "urinib ko'ring."
+                )
+
+            if not cart:
+                raise ValueError("Savat bo'sh.")
+
+            total_amount = ZERO
+            lines = []
 
             for item in cart.values():
                 cart_product = item["product"]
                 quantity = item["quantity"]
+
+                if quantity is None or quantity <= 0:
+                    raise ValueError(
+                        f"Miqdor noto'g'ri: {cart_product.name}"
+                    )
 
                 product = session.get(Product, cart_product.id)
 
@@ -41,7 +83,7 @@ class SaleService:
                         f"Mahsulot topilmadi: {cart_product.name}"
                     )
 
-                if product.quantity < quantity:
+                if (product.quantity or 0) < quantity:
                     raise ValueError(
                         f"Qoldiq yetarli emas: {product.name}"
                     )
@@ -51,13 +93,18 @@ class SaleService:
                 # yig'ilayotgan paytdan keyin o'zgargan bo'lishi
                 # mumkin, shuning uchun UI ko'rsatgan narxga
                 # ishonilmaydi.
-                unit_price = ProductService.resolve_price(
-                    product, quantity
+                unit_price = to_money(
+                    ProductService.resolve_price(product, quantity)
+                )
+                line_total = to_money(
+                    unit_price * Decimal(str(quantity))
                 )
 
-                products[product.id] = product
-                unit_prices[product.id] = unit_price
-                total_amount += unit_price * quantity
+                lines.append((product, quantity, unit_price, line_total))
+                total_amount += line_total
+
+            paid = to_money(paid_amount)
+            debt = ZERO
 
             if payment_method == "debt":
                 if not customer_id:
@@ -69,103 +116,95 @@ class SaleService:
                 # yerda ham serverda tekshiriladi. debt_amount
                 # berilmasa (masalan eski chaqiruvlar), butun chek
                 # qarzga yoziladi — avvalgi xatti-harakat saqlanadi.
-                if debt_amount is None:
-                    debt_amount = total_amount
+                debt = (
+                    total_amount
+                    if debt_amount is None
+                    else to_money(debt_amount)
+                )
 
-                if debt_amount <= 0:
+                if debt <= 0:
                     raise ValueError(
                         "Qarzga yoziladigan summa noldan katta "
                         "bo'lishi kerak."
                     )
 
-                if debt_amount > total_amount + 0.01:
+                if debt > total_amount:
                     raise ValueError(
                         "Qarzga yoziladigan summa chek jamisidan "
                         "katta bo'lishi mumkin emas."
                     )
 
-            if payment_method == "cash" and paid_amount < total_amount:
-                raise ValueError("Berilgan summa yetarli emas.")
+                # Qolgani (total - debt) hoziroq naqd qabul qilinadi —
+                # qisman to'lov + qisman nasiya holati uchun.
+                cash = total_amount - debt
+                card = ZERO
+                paid = cash
+                change = ZERO
 
-            if payment_method == "card":
-                paid_amount = total_amount
+            elif payment_method == "cash":
+                if paid < total_amount:
+                    raise ValueError("Berilgan summa yetarli emas.")
 
-            if payment_method == "mixed":
+                cash = total_amount
+                card = ZERO
+                change = paid - total_amount
+
+            elif payment_method == "card":
+                cash = ZERO
+                card = total_amount
+                paid = total_amount
+                change = ZERO
+
+            else:  # mixed
                 if cash_amount is None or card_amount is None:
                     raise ValueError(
                         "Aralash to'lov summalari ko'rsatilmagan."
                     )
 
-                if cash_amount < 0 or card_amount < 0:
+                cash = to_money(cash_amount)
+                card = to_money(card_amount)
+
+                if cash < 0 or card < 0:
                     raise ValueError(
                         "Summalar manfiy bo'lishi mumkin emas."
                     )
 
-                if (
-                    abs((cash_amount + card_amount) - total_amount)
-                    > 0.01
-                ):
+                if cash + card != total_amount:
                     raise ValueError(
                         "Naqd va karta summalari jami chek "
                         "summasiga teng emas."
                     )
 
-                paid_amount = cash_amount + card_amount
-
-            elif payment_method == "card":
-                cash_amount = 0
-                card_amount = total_amount
-
-            elif payment_method == "debt":
-                # Nasiya — debt_amount qarzga yoziladi (pastda,
-                # sale.id flush qilingandan keyin), qolgani
-                # (total_amount - debt_amount) esa hoziroq naqd
-                # qabul qilinadi — qisman to'lov + qisman nasiya
-                # holati uchun. To'liq nasiyada debt_amount ==
-                # total_amount, demak paid_amount == 0.
-                paid_amount = total_amount - debt_amount
-                cash_amount = paid_amount
-                card_amount = 0
-
-            else:
-                cash_amount = total_amount
-                card_amount = 0
-
-            change_amount = (
-                0
-                if payment_method == "debt"
-                else paid_amount - total_amount
-            )
+                paid = cash + card
+                change = ZERO
 
             sale = Sale(
                 total_amount=total_amount,
                 payment_method=payment_method,
-                paid_amount=paid_amount,
-                change_amount=change_amount,
-                cash_amount=cash_amount,
-                card_amount=card_amount,
+                paid_amount=paid,
+                change_amount=change,
+                cash_amount=cash,
+                card_amount=card,
                 status="completed",
+                shift_id=open_shift.id,
+                cashier_name=cashier_name,
+                cashier_user_id=cashier_user_id,
             )
             session.add(sale)
             session.flush()
 
-            for product_id, item in cart.items():
-                product = products[product_id]
-                quantity = item["quantity"]
-                unit_price = unit_prices[product_id]
-                line_total = unit_price * quantity
-
-                sale_item = SaleItem(
-                    sale_id=sale.id,
-                    product_id=product.id,
-                    product_name=product.name,
-                    price=unit_price,
-                    quantity=quantity,
-                    line_total=line_total,
+            for product, quantity, unit_price, line_total in lines:
+                session.add(
+                    SaleItem(
+                        sale_id=sale.id,
+                        product_id=product.id,
+                        product_name=product.name,
+                        price=unit_price,
+                        quantity=quantity,
+                        line_total=line_total,
+                    )
                 )
-
                 product.quantity -= quantity
-                session.add(sale_item)
 
             if payment_method == "debt":
                 customer = session.get(Customer, customer_id)
@@ -177,22 +216,43 @@ class SaleService:
                 # sana bugungiga o'rnatiladi. Qarz allaqachon bor
                 # bo'lsa, boshlang'ich sanasi o'zgarmaydi (qachondan
                 # beri qarzdorligi haqiqatga mos qolishi uchun).
-                if customer.debt_amount <= 0:
+                current_debt = to_money(customer.debt_amount)
+
+                if current_debt <= 0:
                     customer.debt_date = date.today()
 
-                customer.debt_amount += debt_amount
+                customer.debt_amount = current_debt + debt
 
-                debt_record = DebtPayment(
-                    customer_id=customer.id,
-                    customer_name=customer.name,
-                    amount=debt_amount,
-                    type="sale",
-                    cashier_name=cashier_name,
-                    cashier_user_id=cashier_user_id,
-                    sale_id=sale.id,
-                    shift_id=shift_id,
+                session.add(
+                    DebtPayment(
+                        customer_id=customer.id,
+                        customer_name=customer.name,
+                        amount=debt,
+                        type="sale",
+                        cashier_name=cashier_name,
+                        cashier_user_id=cashier_user_id,
+                        sale_id=sale.id,
+                        shift_id=open_shift.id,
+                    )
                 )
-                session.add(debt_record)
+
+            AuditService.record(
+                SALE_CREATE,
+                "sale",
+                sale.id,
+                {
+                    "total": total_amount,
+                    "method": payment_method,
+                    "cash": cash,
+                    "card": card,
+                    "debt": debt,
+                    "shift_id": open_shift.id,
+                    "customer_id": customer_id,
+                },
+                session=session,
+                user_id=cashier_user_id,
+                user_name=cashier_name,
+            )
 
             session.commit()
             session.refresh(sale)
@@ -268,40 +328,94 @@ class SaleService:
         return sale_items
 
     @staticmethod
+    def get_refunded_amount(sale_id):
+        """Shu chek bo'yicha v2 dan keyingi qaytarishlar jami (eski
+        qaytarishlar chek summasidan allaqachon ayirilgan)."""
+
+        session = SessionLocal()
+
+        try:
+            refunds = (
+                session.query(Refund)
+                .filter(Refund.sale_id == sale_id)
+                .filter(Refund.legacy_netted == 0)
+                .all()
+            )
+
+            return money_float(
+                sum((to_money(r.total_amount) for r in refunds), ZERO)
+            )
+        finally:
+            session.close()
+
+    @staticmethod
     def get_summary_by_date(selected_date):
-        sales = SaleService.get_sales_by_date(selected_date)
+        """Kun hisobi: shu kuni urilgan cheklar MINUS shu kuni
+        qilingan qaytarishlar (qaysi kunning cheki bo'lishidan
+        qat'i nazar). Eski kunlar hisoboti keyingi qaytarishdan
+        o'zgarmaydi."""
 
-        total_amount = 0
-        cash_total = 0
-        card_total = 0
-        sales_count = 0
+        day_start = datetime.combine(selected_date, datetime.min.time())
+        next_day_start = day_start + timedelta(days=1)
 
-        for sale in sales:
-            # To'liq qaytarilgan chek hisobga kirmaydi. Qisman
-            # qaytarilgan esa kiradi — total_amount/cash_amount/
-            # card_amount RefundService tomonidan allaqachon
-            # qaytarilgan summaga mos kamaytirilgan bo'ladi, shuning
-            # uchun qolgan (haqiqiy) qismi to'g'ri hisoblanadi.
-            if sale.status == "refunded":
-                continue
+        session = SessionLocal()
 
-            sales_count += 1
-            total_amount += sale.total_amount
-            # cash_amount/card_amount orqali hisoblanadi, payment_method
-            # orqali emas — "mixed" savdoda ikkalasi ham > 0 bo'ladi,
-            # va u avval to'liq "naqd"ga tushib qolardi.
-            cash_total += sale.cash_amount
-            card_total += sale.card_amount
+        try:
+            sales = (
+                session.query(Sale)
+                .filter(Sale.created_at >= day_start)
+                .filter(Sale.created_at < next_day_start)
+                .all()
+            )
+            refunds = (
+                session.query(Refund)
+                .filter(Refund.created_at >= day_start)
+                .filter(Refund.created_at < next_day_start)
+                .filter(Refund.legacy_netted == 0)
+                .all()
+            )
+        finally:
+            session.close()
 
-        return {
-            "sales_count": sales_count,
-            "total_amount": total_amount,
-            "cash_total": cash_total,
-            "card_total": card_total,
-        }
+        return summarize_money(sales, refunds)
 
     @staticmethod
     def get_today_summary():
         return SaleService.get_summary_by_date(
             datetime.now().date()
         )
+
+
+def summarize_money(sales, refunds, debt_payments=()):
+    """Cheklar, qaytarishlar va qarz to'lovlaridan yig'ma hisob.
+
+    total_amount/cash_total/card_total — qaytarishlar ayirilgan sof
+    summa (avvalgi ma'no saqlangan). sales_* — urilgan cheklar
+    (brutto), refund_* — qaytarishlar alohida. Hammasi float (so'm),
+    lekin Decimal'da hisoblangan.
+    """
+
+    sales_total = sum((to_money(s.total_amount) for s in sales), ZERO)
+    sales_cash = sum((to_money(s.cash_amount) for s in sales), ZERO)
+    sales_card = sum((to_money(s.card_amount) for s in sales), ZERO)
+
+    refund_total = sum((to_money(r.total_amount) for r in refunds), ZERO)
+    refund_cash = sum((to_money(r.cash_amount) for r in refunds), ZERO)
+    refund_card = sum((to_money(r.card_amount) for r in refunds), ZERO)
+
+    debt_payment_total = sum(
+        (to_money(p.amount) for p in debt_payments), ZERO
+    )
+
+    return {
+        "sales_count": len(sales),
+        "sales_total": money_float(sales_total),
+        "refund_count": len(refunds),
+        "refund_total": money_float(refund_total),
+        "refund_cash_total": money_float(refund_cash),
+        "refund_card_total": money_float(refund_card),
+        "debt_payment_total": money_float(debt_payment_total),
+        "total_amount": money_float(sales_total - refund_total),
+        "cash_total": money_float(sales_cash - refund_cash),
+        "card_total": money_float(sales_card - refund_card),
+    }

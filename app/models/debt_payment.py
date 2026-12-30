@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import Column, DateTime, Float, Integer, String
 
 from app.database.base import Base
+from app.database.types import Money
 
 
 class DebtPayment(Base):
@@ -27,7 +28,7 @@ class DebtPayment(Base):
 
     customer_id = Column(Integer, nullable=False)
     customer_name = Column(String(255), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Money, nullable=False)
 
     type = Column(String(20), default="payment", nullable=False)
     cashier_name = Column(String(255))

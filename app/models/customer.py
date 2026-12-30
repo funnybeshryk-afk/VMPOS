@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Date, Float, Integer, String, Text
 
 from app.database.base import Base
+from app.database.types import Money
 
 
 class Customer(Base):
@@ -13,5 +14,5 @@ class Customer(Base):
     address = Column(String(255))
     description = Column(Text)
 
-    debt_amount = Column(Float, default=0, nullable=False)
+    debt_amount = Column(Money, default=0, nullable=False)
     debt_date = Column(Date)

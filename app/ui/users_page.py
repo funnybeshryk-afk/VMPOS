@@ -69,7 +69,12 @@ class UsersPage(QWidget):
         self.users_table.setRowCount(len(users))
 
         for row, user in enumerate(users):
-            name_item = QTableWidgetItem(user.full_name)
+            name_text = user.full_name
+
+            if not user.pin_hash:
+                name_text += "  (PIN yo'q — kira olmaydi)"
+
+            name_item = QTableWidgetItem(name_text)
             name_item.setData(Qt.UserRole, user.id)
 
             self.users_table.setItem(row, 0, name_item)

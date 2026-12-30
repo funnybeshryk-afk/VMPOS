@@ -36,17 +36,35 @@ class ZReportDialog(QDialog):
         form_layout.addRow(
             "Cheklar soni:", QLabel(str(shift.sales_count))
         )
+        refund_total = shift.refund_total or 0
+        debt_payment_total = shift.debt_payment_total or 0
+
+        if refund_total:
+            form_layout.addRow(
+                "Qaytarishlar:",
+                QLabel(
+                    f"{shift.refund_count or 0} ta, "
+                    f"{format_money(refund_total)} so'm "
+                    f"(naqd {format_money(shift.refund_cash_total)}, "
+                    f"karta {format_money(shift.refund_card_total)})"
+                ),
+            )
+
         form_layout.addRow(
-            "Savdo summasi:",
+            "Savdo summasi (sof):",
             QLabel(f"{format_money(shift.total_amount)} so'm"),
         )
         form_layout.addRow(
-            "Naqd pul:",
+            "Naqd pul (sof):",
             QLabel(f"{format_money(shift.cash_total)} so'm"),
         )
         form_layout.addRow(
-            "Karta:",
+            "Karta (sof):",
             QLabel(f"{format_money(shift.card_total)} so'm"),
+        )
+        form_layout.addRow(
+            "Qarz to'lovlari (naqd):",
+            QLabel(f"{format_money(debt_payment_total)} so'm"),
         )
         form_layout.addRow(
             "Boshlang'ich summa (kassa):",

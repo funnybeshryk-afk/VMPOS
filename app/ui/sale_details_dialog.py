@@ -78,9 +78,13 @@ class SaleDetailsDialog(QDialog):
         status_text, status_variant = resolve_sale_status(sale.status)
         set_badge_variant(self.status_badge, status_text, status_variant)
 
-        self.total_label.setText(
-            f"Jami: {format_money(sale.total_amount)} so'm"
-        )
+        total_text = f"Jami: {format_money(sale.total_amount)} so'm"
+        refunded = SaleService.get_refunded_amount(sale.id)
+
+        if refunded > 0:
+            total_text += f"  ·  Qaytarilgan: {format_money(refunded)} so'm"
+
+        self.total_label.setText(total_text)
 
         self.refund_button.setDisabled(sale.status == "refunded")
 

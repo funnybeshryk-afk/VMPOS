@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from app.models.user import ROLE_ADMIN, ROLE_LABELS
 from app.resources.language import TEXT
+from app.services.audit_service import LOGIN_CANCELLED, AuditService
 from app.services.user_service import UserService
 from app.state.session import get_current_user, set_current_user
 from app.ui.customers_page import CustomersPage
@@ -21,7 +22,7 @@ from app.ui.reports_page import ReportsPage
 from app.ui.sale_page import SalePage
 from app.ui.settings_page import SettingsPage
 from app.ui.suppliers_page import SuppliersPage
-from app.ui.user_picker_dialog import UserPickerDialog
+from app.ui.login_dialog import LoginDialog
 from app.ui.users_page import UsersPage
 from app.ui.warehouse_page import WarehousePage
 from app.utils.icons import load_icon
@@ -205,32 +206,52 @@ class MainWindow(QMainWindow):
         return user_panel
 
     def _choose_active_user(self):
+        """Dastur ochilganda xodimni PIN bilan kiritadi.
+
+        Bekor qilinsa (Esc/"Chiqish") — self.login_cancelled = True va
+        main.py dasturni yopadi. Avval bekor qilish current_user=None
+        qoldirardi, None esa "to'liq kirish" degani edi — kassir Esc
+        bosib Administrator huquqini olardi.
+        """
+
+        self.login_cancelled = False
         users = UserService.get_all_users()
 
-        # Hali birorta ham xodim qo'shilmagan — tanlanadigan hech kim
-        # yo'q, shuning uchun to'liq (Administrator darajasidagi)
-        # kirish bilan davom etiladi, aks holda "Foydalanuvchilar"
-        # bo'limiga kirib birinchi xodimni qo'shishning iloji bo'lmay
-        # qolardi.
-        if not users:
+        # Bazada birorta ham Administrator yo'q (yangi o'rnatish) —
+        # tanlanadigan/tekshiradigan hech kim yo'q, shuning uchun
+        # to'liq kirish bilan davom etiladi: aks holda "Xodimlar"
+        # bo'limiga kirib birinchi Administratorni qo'shishning iloji
+        # bo'lmay qolardi. Bu holat ogohlantirish bilan ko'rsatiladi.
+        if not users or not UserService.has_admin():
             set_current_user(None)
+            self.setup_mode = True
             return
 
-        dialog = UserPickerDialog(users, self)
+        self.setup_mode = False
+        dialog = LoginDialog(users, self, cancel_text="Chiqish")
 
-        if dialog.exec():
+        if dialog.exec() and dialog.get_selected_user() is not None:
             set_current_user(dialog.get_selected_user())
+            return
+
+        AuditService.record(LOGIN_CANCELLED, user_id=None, user_name=None)
+        set_current_user(None)
+        self.login_cancelled = True
 
     def switch_active_user(self):
         users = UserService.get_all_users()
 
-        if not users:
+        if not users or not UserService.has_admin():
             set_current_user(None)
+            self.setup_mode = True
         else:
-            dialog = UserPickerDialog(users, self)
+            dialog = LoginDialog(users, self, cancel_text="Bekor qilish")
 
-            if dialog.exec():
+            # Bekor qilinsa — joriy (allaqachon PIN bilan kirgan) xodim
+            # o'zgarmaydi.
+            if dialog.exec() and dialog.get_selected_user() is not None:
                 set_current_user(dialog.get_selected_user())
+                self.setup_mode = False
 
         self.rebuild_menu()
 
@@ -275,7 +296,9 @@ class MainWindow(QMainWindow):
                 load_icon("user", color="#ffffff", size=22)
             )
             self.switch_user_button.setToolTip(
-                "Foydalanuvchi tanlanmagan — bosing"
+                "Sozlash rejimi: Administrator yo'q.\n"
+                "\"Xodimlar\" bo'limida PIN bilan Administrator "
+                "qo'shing, so'ng shu yerni bosing."
             )
         else:
             role_text = ROLE_LABELS.get(
@@ -310,6 +333,10 @@ class MainWindow(QMainWindow):
 
     def change_page(self, key):
         if key not in self._pages_by_key:
+            return
+
+        # Menyuda ko'rinmaydigan (roliga yopiq) bet ochilmaydi.
+        if key not in getattr(self, "_visible_keys", ()):
             return
 
         page, _roles = self._pages_by_key[key]

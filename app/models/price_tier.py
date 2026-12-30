@@ -2,6 +2,7 @@ from sqlalchemy import Column, Float, ForeignKey, Integer
 from sqlalchemy.orm import relationship
 
 from app.database.base import Base
+from app.database.types import Money
 
 
 class PriceTier(Base):
@@ -19,6 +20,6 @@ class PriceTier(Base):
     # bo'lishi mumkin, shuning uchun Integer emas — Product.quantity
     # bilan bir xil turdagi Float.
     min_quantity = Column(Float, nullable=False)
-    price = Column(Float, nullable=False)
+    price = Column(Money, nullable=False)
 
     product = relationship("Product", back_populates="price_tiers")

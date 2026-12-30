@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.state.session import get_current_user
 from app.services.customer_service import CustomerService
 from app.ui.customer_dialog import CustomerDialog
 from app.ui.debt_payment_dialog import DebtPaymentDialog
@@ -258,9 +259,16 @@ class CustomersPage(QWidget):
             return
 
         try:
+            current_user = get_current_user()
             updated_customer = CustomerService.pay_debt(
                 customer_id,
                 dialog.get_amount(),
+                cashier_name=(
+                    current_user.full_name if current_user else None
+                ),
+                cashier_user_id=(
+                    current_user.id if current_user else None
+                ),
             )
 
         except ValueError as error:
